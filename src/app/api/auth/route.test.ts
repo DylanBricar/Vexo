@@ -120,22 +120,25 @@ describe("POST /api/auth", () => {
     ["2001:db8:0:42::1", "2001:db8:0:42::/64"],
     ["2001:db8:0:42:1:2:3:4", "2001:db8:0:42::/64"],
     ["::ffff:198.51.100.7", "198.51.100.7"],
-  ])("isole la limite de connexion des en-têtes non fiables (%s)", async (ip, key) => {
-    vi.stubEnv("VERCEL", "1");
-    const { POST } = await import("./route");
-    await POST(
-      authRequest(
-        { password: "correct-password" },
-        {
-          ...(ip ? { "x-vercel-forwarded-for": ip } : {}),
-          "x-forwarded-for": "203.0.113.4",
-          "x-real-ip": "203.0.113.4",
-        },
-      ),
-    );
+  ])(
+    "isole la limite de connexion des en-têtes non fiables (%s)",
+    async (ip, key) => {
+      vi.stubEnv("VERCEL", "1");
+      const { POST } = await import("./route");
+      await POST(
+        authRequest(
+          { password: "correct-password" },
+          {
+            ...(ip ? { "x-vercel-forwarded-for": ip } : {}),
+            "x-forwarded-for": "203.0.113.4",
+            "x-real-ip": "203.0.113.4",
+          },
+        ),
+      );
 
-    expect(mocks.checkLoginRateLimit).toHaveBeenCalledWith(key);
-  });
+      expect(mocks.checkLoginRateLimit).toHaveBeenCalledWith(key);
+    },
+  );
 
   it.each([
     [{}, 400],

@@ -74,7 +74,8 @@ function getClientAddress(request: NextRequest): string {
   let forwarded = request.headers.get("x-vercel-forwarded-for");
   if (forwarded === null && process.env.VERCEL !== "1") {
     forwarded =
-      request.headers.get("x-forwarded-for") ?? request.headers.get("x-real-ip");
+      request.headers.get("x-forwarded-for") ??
+      request.headers.get("x-real-ip");
   }
   const address = forwarded?.split(",")[0]?.trim() ?? "";
   const family = isIP(address);
