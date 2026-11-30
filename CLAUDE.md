@@ -1,5 +1,8 @@
 # Project Instructions
 
+Read [the private chat verification rules](AGENTS.md) for changes to trust
+boundaries.
+
 ## Stack
 
 - Next.js 16 App Router, React 19 and TypeScript strict mode

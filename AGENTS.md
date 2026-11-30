@@ -1,3 +1,10 @@
+# Verification for private chat
+
+Use `security-review` for changes to sign-in, session, message access,
+retention or streaming. Verify conversation ownership on normal API and SSE
+routes, refusal without writes, and normal delivery using isolated fixtures.
+Keep private conversations out of public indexing, logs and release artifacts.
+
 <!-- BEGIN:nextjs-agent-rules -->
 
 ## This is NOT the Next.js you know
