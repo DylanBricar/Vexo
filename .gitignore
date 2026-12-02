@@ -62,3 +62,11 @@ next-env.d.ts
 # OS
 .Spotlight-V100
 .Trashes
+
+# logs, caches and local agent files
+*.log
+.eslintcache
+.cache/
+.claude/settings.local.json
+tmp/
+.tmp/
