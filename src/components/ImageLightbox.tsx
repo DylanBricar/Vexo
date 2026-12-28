@@ -1,6 +1,6 @@
 "use client";
 
-/* eslint-disable @next/next/no-img-element */
+/* eslint-disable @next/next/no-img-element -- decrypted data URL, nothing to optimize */
 
 import { useEffect, useRef } from "react";
 import { CloseIcon } from "@/components/chat/ChatIcons";
@@ -8,16 +8,9 @@ import { CloseIcon } from "@/components/chat/ChatIcons";
 interface ImageLightboxProps {
   src: string;
   onClose: () => void;
-  canBypass: boolean;
-  onScreenshotDetected: () => void;
 }
 
-export default function ImageLightbox({
-  src,
-  onClose,
-  canBypass,
-  onScreenshotDetected,
-}: ImageLightboxProps) {
+export default function ImageLightbox({ src, onClose }: ImageLightboxProps) {
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -46,21 +39,13 @@ export default function ImageLightbox({
       }
     };
 
-    const handleVisibility = () => {
-      if (document.visibilityState === "hidden" && !canBypass) {
-        onScreenshotDetected();
-      }
-    };
-
     window.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("visibilitychange", handleVisibility);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("visibilitychange", handleVisibility);
       previouslyFocused?.focus();
     };
-  }, [onClose, canBypass, onScreenshotDetected]);
+  }, [onClose]);
 
   return (
     <div
@@ -87,10 +72,7 @@ export default function ImageLightbox({
         src={src}
         alt="Image envoyée agrandie"
         className="max-w-[90vw] max-h-[90vh] object-contain select-none"
-        onContextMenu={(e) => {
-          e.preventDefault();
-          if (!canBypass) onScreenshotDetected();
-        }}
+        onContextMenu={(event) => event.preventDefault()}
         draggable={false}
       />
     </div>

@@ -13,6 +13,7 @@ const VIDEO_MIME_TYPES = new Set([
   "video/quicktime",
   "video/webm",
 ]);
+const CLIENT_ID_PATTERN = /^[0-9a-f]{32}$/;
 const DATA_URL_PATTERN = /^data:([^;,]+);base64,([a-zA-Z0-9+/]*={0,2})$/;
 
 type MessagePayload = {
@@ -20,6 +21,7 @@ type MessagePayload = {
   media?: unknown;
   mediaType?: unknown;
   replyTo?: unknown;
+  clientId?: unknown;
 };
 
 type ValidMessagePayload = {
@@ -27,6 +29,8 @@ type ValidMessagePayload = {
   media: string | null;
   mediaType: "image" | "video" | "system" | null;
   replyTo: number | null;
+  /** Chosen by the sender, so that a retry never stores a message twice. */
+  clientId: string | null;
 };
 
 type ValidationResult =
@@ -62,6 +66,14 @@ export function validateMessagePayload(rawPayload: unknown): ValidationResult {
     return invalid("Réponse invalide", 400);
   }
 
+  const clientId = payload.clientId ?? null;
+  if (
+    clientId !== null &&
+    (typeof clientId !== "string" || !CLIENT_ID_PATTERN.test(clientId))
+  ) {
+    return invalid("Identifiant d'envoi invalide", 400);
+  }
+
   const mediaResult = normalizeMedia(payload.media, mediaType);
   if (!mediaResult.ok) return mediaResult;
   if ((mediaType === "image" || mediaType === "video") && !mediaResult.value) {
@@ -79,6 +91,7 @@ export function validateMessagePayload(rawPayload: unknown): ValidationResult {
       media: mediaResult.value,
       mediaType,
       replyTo: replyTo as number | null,
+      clientId,
     },
   };
 }
@@ -101,6 +114,7 @@ export function validateSelectedFile(file: SelectedFile): ValidationResult {
       media: null,
       mediaType: file.type.startsWith("image/") ? "image" : "video",
       replyTo: null,
+      clientId: null,
     },
   };
 }

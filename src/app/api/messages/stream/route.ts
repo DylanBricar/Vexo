@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import sql from "@/lib/db";
-import { decryptOrNull } from "@/lib/crypto";
-import { getAuthenticatedUserId } from "@/lib/session";
+import { decryptContent } from "@/lib/crypto";
+import { getAuthenticatedSession } from "@/lib/session";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -15,9 +15,27 @@ const KEEPALIVE_INTERVAL_MS = 15_000;
 const POLL_TIMEOUT_MS = 10_000;
 const STREAM_LIFETIME_MS = maxDuration * 1_000 - 15_000;
 
+const STREAM_HEADERS = {
+  "Cache-Control": "private, no-store, no-transform",
+  Connection: "keep-alive",
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "X-Accel-Buffering": "no",
+};
+
+// Without this handler, Next.js answers HEAD by running GET, whose stream
+// would keep polling the database for a response nobody reads.
+export async function HEAD(request: NextRequest) {
+  const session = await getAuthenticatedSession(request);
+  return new Response(null, {
+    status: session ? 200 : 401,
+    headers: session ? STREAM_HEADERS : undefined,
+  });
+}
+
 export async function GET(request: NextRequest) {
-  const userId = getAuthenticatedUserId(request);
-  if (!userId) return new Response("Non autorisé", { status: 401 });
+  const session = await getAuthenticatedSession(request);
+  if (!session) return new Response("Non autorisé", { status: 401 });
+  const { userId, sessionId } = session;
 
   let cleanup = () => {};
 
@@ -55,7 +73,7 @@ export async function GET(request: NextRequest) {
             pollAbort.signal,
             AbortSignal.timeout(POLL_TIMEOUT_MS),
           ]);
-          const [messageRows, otherRows] = await sql.transaction(
+          const [messageRows, otherRows, revokedRows] = await sql.transaction(
             (query) => [
               query`
               WITH marked_read AS (
@@ -71,6 +89,10 @@ export async function GET(request: NextRequest) {
                   AND NOT EXISTS (
                     SELECT 1 FROM message_hidden_for h
                     WHERE h.message_id = m.id AND h.user_id = ${userId}
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM revoked_sessions r
+                    WHERE r.session_id = ${sessionId}
                   )
                 RETURNING m.id
               )
@@ -96,10 +118,17 @@ export async function GET(request: NextRequest) {
               ORDER BY p.user_id
               LIMIT 1
             `,
+              query`
+              SELECT 1 FROM revoked_sessions WHERE session_id = ${sessionId}
+            `,
             ],
             { fetchOptions: { signal } },
           );
           if (cancelled) return;
+          if (revokedRows.length > 0) {
+            close();
+            return;
+          }
 
           const hasMore = messageRows.length > PAGE_SIZE;
           const visibleMessages = messageRows.slice(0, PAGE_SIZE).reverse();
@@ -115,7 +144,7 @@ export async function GET(request: NextRequest) {
               messages: visibleMessages.map((message) => ({
                 id: message.id,
                 sender_id: message.sender_id,
-                content: decryptOrNull(message.content),
+                content: decryptContent(message.content),
                 has_media: message.has_media,
                 media: null,
                 media_type: message.media_type,
@@ -141,6 +170,8 @@ export async function GET(request: NextRequest) {
         } catch (error) {
           if (!cancelled) {
             console.error("Échec du polling du flux de messages", error);
+            lastPresenceHash = "";
+            send("unavailable", {});
           }
         } finally {
           if (!cancelled) pollTimer = setTimeout(poll, nextPollDelay);
@@ -186,11 +217,6 @@ export async function GET(request: NextRequest) {
   });
 
   return new Response(stream, {
-    headers: {
-      "Cache-Control": "private, no-store, no-transform",
-      Connection: "keep-alive",
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "X-Accel-Buffering": "no",
-    },
+    headers: STREAM_HEADERS,
   });
 }

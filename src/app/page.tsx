@@ -9,6 +9,6 @@ export default function Home() {
   return controller.state.userId ? (
     <ChatScreen {...controller} />
   ) : (
-    <LoginScreen actions={controller.actions} state={controller.state} />
+    <LoginScreen {...controller} />
   );
 }

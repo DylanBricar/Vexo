@@ -1,6 +1,7 @@
 @import "tailwindcss";
 
 @custom-variant dark (&:is(.dark *));
+@custom-variant mouse (@media (hover: hover) and (pointer: fine));
 
 @theme inline {
   --color-background: var(--background);

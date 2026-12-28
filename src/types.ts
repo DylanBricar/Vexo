@@ -11,4 +11,8 @@ export interface Message {
   edited: boolean;
   pending?: boolean;
   localOnly?: boolean;
+  clientId?: string;
+  /** Why the message could not be sent; it can then be retried. */
+  failure?: string;
+  mediaFailed?: boolean;
 }

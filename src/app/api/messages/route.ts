@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import sql from "@/lib/db";
-import { decryptOrNull, encryptOrNull } from "@/lib/crypto";
+import { decryptContent, encryptOrNull } from "@/lib/crypto";
 import {
   MAX_CONTENT_LENGTH,
   MAX_MEDIA_BYTES,
@@ -19,7 +19,7 @@ const MAX_UPLOAD_BODY_BYTES =
 
 export async function GET(request: NextRequest) {
   try {
-    const userId = getAuthenticatedUserId(request);
+    const userId = await getAuthenticatedUserId(request);
     if (!userId) return unauthorized();
 
     const before = parsePositiveInteger(
@@ -60,7 +60,7 @@ export async function GET(request: NextRequest) {
       .reverse()
       .map((message) => ({
         ...message,
-        content: decryptOrNull(message.content),
+        content: decryptContent(message.content),
         media: null,
       }));
     return NextResponse.json({ messages, hasMore });
@@ -77,7 +77,7 @@ export async function POST(request: NextRequest) {
   if (!isTrustedMutation(request)) return forbiddenOrigin();
 
   try {
-    const userId = getAuthenticatedUserId(request);
+    const userId = await getAuthenticatedUserId(request);
     if (!userId) return unauthorized();
 
     const parsed = await readJsonBody(request, MAX_UPLOAD_BODY_BYTES);
@@ -91,12 +91,12 @@ export async function POST(request: NextRequest) {
     }
 
     const payload = validation.value;
-    if (payload.replyTo && !(await messageExists(payload.replyTo, userId))) {
-      return NextResponse.json(
-        { error: "Message cité introuvable" },
-        { status: 400 },
-      );
-    }
+    // The quoted message may be gone since the reply was started. The reply
+    // itself still counts, exactly as when the quote is deleted afterwards.
+    const replyTo =
+      payload.replyTo && (await messageExists(payload.replyTo, userId))
+        ? payload.replyTo
+        : null;
 
     const content =
       payload.mediaType === "system"
@@ -105,8 +105,9 @@ export async function POST(request: NextRequest) {
     const encryptedContent = encryptOrNull(content);
     const encryptedMedia = encryptOrNull(payload.media);
     const rows = await sql`
-      INSERT INTO messages (sender_id, content, media, media_type, reply_to)
-      VALUES (${userId}, ${encryptedContent}, ${encryptedMedia}, ${payload.mediaType}, ${payload.replyTo})
+      INSERT INTO messages (sender_id, content, media, media_type, reply_to, client_id)
+      VALUES (${userId}, ${encryptedContent}, ${encryptedMedia}, ${payload.mediaType}, ${replyTo}, ${payload.clientId})
+      ON CONFLICT (sender_id, client_id) DO UPDATE SET client_id = EXCLUDED.client_id
       RETURNING id, sender_id, content, media, media_type, is_read, created_at, reply_to, edited
     `;
 
@@ -129,7 +130,7 @@ export async function PATCH(request: NextRequest) {
   if (!isTrustedMutation(request)) return forbiddenOrigin();
 
   try {
-    const userId = getAuthenticatedUserId(request);
+    const userId = await getAuthenticatedUserId(request);
     if (!userId) return unauthorized();
     const parsed = await readJsonBody(request, MAX_MESSAGE_FIELDS_BYTES);
     if (!parsed.ok) return parsed.response;
@@ -155,6 +156,7 @@ export async function PATCH(request: NextRequest) {
       UPDATE messages
       SET content = ${encryptOrNull(normalized)}, edited = TRUE, updated_at = NOW()
       WHERE id = ${messageId as number} AND sender_id = ${userId}
+        AND media_type IS DISTINCT FROM 'system'
       RETURNING id
     `;
     if (rows.length === 0) {
@@ -177,7 +179,7 @@ export async function DELETE(request: NextRequest) {
   if (!isTrustedMutation(request)) return forbiddenOrigin();
 
   try {
-    const userId = getAuthenticatedUserId(request);
+    const userId = await getAuthenticatedUserId(request);
     if (!userId) return unauthorized();
     const parsed = await readJsonBody(request, MAX_MESSAGE_FIELDS_BYTES);
     if (!parsed.ok) return parsed.response;

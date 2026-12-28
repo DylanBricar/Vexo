@@ -1,7 +1,19 @@
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import {
+  neon,
+  neonConfig,
+  type NeonQueryFunction,
+} from "@neondatabase/serverless";
 import argon2 from "argon2";
 
 type SqlClient = NeonQueryFunction<false, false>;
+
+const QUERY_TIMEOUT_MS = 15_000;
+
+neonConfig.fetchFunction = (url: string, init: RequestInit = {}) =>
+  fetch(url, {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(QUERY_TIMEOUT_MS),
+  });
 
 let sqlClient: SqlClient | null = null;
 let dbReady = false;
@@ -53,9 +65,9 @@ async function initializeSchema(): Promise<void> {
     SELECT tablename
     FROM pg_tables
     WHERE schemaname = 'public'
-      AND tablename IN ('users', 'messages', 'presence', 'message_hidden_for', 'login_attempts')
+      AND tablename IN ('users', 'messages', 'presence', 'message_hidden_for', 'login_attempts', 'revoked_sessions')
   `;
-  if (tables.length === 5) {
+  if (tables.length === 6) {
     const readiness = await sql`
       SELECT
         EXISTS (SELECT 1 FROM users) AS has_users,
@@ -69,6 +81,7 @@ async function initializeSchema(): Promise<void> {
           WHERE table_schema = 'public' AND table_name = 'messages'
             AND column_name = 'expires_at'
         ) AS has_expires_at,
+        to_regclass('public.messages_client_id_idx') IS NOT NULL AS has_client_id,
         EXISTS (
           SELECT 1 FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'presence'
@@ -80,6 +93,7 @@ async function initializeSchema(): Promise<void> {
       schema?.has_users &&
       schema.has_updated_at &&
       schema.has_expires_at &&
+      schema.has_client_id &&
       schema.has_tab_visibility
     ) {
       dbReady = true;
@@ -107,7 +121,8 @@ async function initializeSchema(): Promise<void> {
       expires_at TIMESTAMPTZ,
       reply_to INTEGER REFERENCES messages(id) ON DELETE SET NULL,
       edited BOOLEAN DEFAULT FALSE,
-      hidden BOOLEAN DEFAULT FALSE
+      hidden BOOLEAN DEFAULT FALSE,
+      client_id TEXT
     )
   `;
   await sql`
@@ -134,6 +149,13 @@ async function initializeSchema(): Promise<void> {
     )
   `;
 
+  await sql`
+    CREATE TABLE IF NOT EXISTS revoked_sessions (
+      session_id TEXT PRIMARY KEY,
+      expires_at TIMESTAMPTZ NOT NULL
+    )
+  `;
+
   await migrateLegacyColumns();
   await seedUsers();
 
@@ -153,6 +175,10 @@ async function initializeSchema(): Promise<void> {
     WHERE is_read = FALSE
   `;
   await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS messages_client_id_idx
+    ON messages (sender_id, client_id)
+  `;
+  await sql`
     CREATE INDEX IF NOT EXISTS message_hidden_for_user_idx
     ON message_hidden_for (user_id, message_id)
   `;
@@ -167,6 +193,7 @@ async function migrateLegacyColumns(): Promise<void> {
   await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS hidden BOOLEAN DEFAULT FALSE`;
   await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW()`;
   await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS expires_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS client_id TEXT`;
   await sql`ALTER TABLE presence ADD COLUMN IF NOT EXISTS is_tab_visible BOOLEAN DEFAULT FALSE`;
   await sql`ALTER TABLE users DROP CONSTRAINT IF EXISTS users_password_key`;
   await sql`

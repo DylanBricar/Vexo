@@ -6,12 +6,15 @@ const mocks = vi.hoisted(() => ({
   encryptOrNull: vi.fn((value: string | null) =>
     value ? `encrypted:${value}` : null,
   ),
-  verifyToken: vi.fn(() => 1 as number | null),
+  verifyToken: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({ default: mocks.sql }));
+vi.mock("@/lib/session-store", () => ({
+  isSessionRevoked: async () => false,
+}));
 vi.mock("@/lib/crypto", () => ({
-  decryptOrNull: (value: string | null) => value,
+  decryptContent: (value: string | null) => value,
   encryptOrNull: mocks.encryptOrNull,
   generateToken: () => "1:123:signature",
   verifyToken: mocks.verifyToken,
@@ -34,7 +37,9 @@ describe("/api/messages", () => {
       },
     ]);
     mocks.encryptOrNull.mockClear();
-    mocks.verifyToken.mockReset().mockReturnValue(1);
+    mocks.verifyToken
+      .mockReset()
+      .mockReturnValue({ userId: 1, sessionId: "session-1" });
   });
 
   it("refuse les medias SVG", async () => {
@@ -108,15 +113,23 @@ describe("/api/messages", () => {
     expect(mocks.sql).toHaveBeenCalledTimes(1);
   });
 
-  it("refuse une réponse vers un message absent", async () => {
+  it("envoie la réponse même si le message cité a disparu", async () => {
     mocks.sql.mockResolvedValueOnce([]);
     const { POST } = await import("./route");
     const response = await POST(
       requestFor({ content: "réponse", replyTo: 404 }),
     );
 
+    expect(response.status).toBe(201);
+    expect(mocks.sql.mock.calls[1].slice(1)).not.toContain(404);
+  });
+
+  it("refuse un identifiant d'envoi mal formé", async () => {
+    const { POST } = await import("./route");
+    const response = await POST(requestFor({ content: "a", clientId: "1" }));
+
     expect(response.status).toBe(400);
-    expect(mocks.sql).toHaveBeenCalledTimes(1);
+    expect(mocks.sql).not.toHaveBeenCalled();
   });
 
   it("fabrique le texte d'un signal système côté serveur", async () => {
@@ -171,7 +184,7 @@ describe("/api/messages", () => {
       200,
     );
 
-    mocks.verifyToken.mockReturnValue(2);
+    mocks.verifyToken.mockReturnValue({ userId: 2, sessionId: "session-2" });
     expect((await DELETE(requestFor({ messageId: 11 }, "DELETE"))).status).toBe(
       200,
     );

@@ -1,12 +1,23 @@
 import type { NextRequest, NextResponse } from "next/server";
-import { generateToken, verifyToken } from "@/lib/crypto";
+import { generateToken, verifyToken, type SessionToken } from "@/lib/crypto";
+import { isSessionRevoked } from "@/lib/session-store";
 
 export const SESSION_COOKIE_NAME = "vexo_session";
 const SESSION_MAX_AGE_SECONDS = 24 * 60 * 60;
 
-export function getAuthenticatedUserId(request: NextRequest): number | null {
+export async function getAuthenticatedSession(
+  request: NextRequest,
+): Promise<SessionToken | null> {
   const cookieToken = request.cookies.get(SESSION_COOKIE_NAME)?.value;
-  return cookieToken ? verifyToken(cookieToken) : null;
+  const session = cookieToken ? verifyToken(cookieToken) : null;
+  if (!session || (await isSessionRevoked(session.sessionId))) return null;
+  return session;
+}
+
+export async function getAuthenticatedUserId(
+  request: NextRequest,
+): Promise<number | null> {
+  return (await getAuthenticatedSession(request))?.userId ?? null;
 }
 
 export function setSessionCookie(response: NextResponse, userId: number): void {

@@ -3,13 +3,19 @@ import {
   createDecipheriv,
   randomBytes,
   createHmac,
+  hkdfSync,
   timingSafeEqual,
 } from "crypto";
 
 const ALGORITHM = "aes-256-gcm";
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS = 60_000;
+const SIGNING_KEY_CONTEXT = "vexo/session-signing/v1";
+const TOKEN_PATTERN = /^((\d{1,16}):(\d{1,16}):([0-9a-f]{32})):([0-9a-f]{64})$/;
+const ENCRYPTED_PATTERN = /^[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]*$/;
+export const UNREADABLE_CONTENT = "Message illisible";
 let cachedKey: Buffer | null = null;
+let cachedSigningKey: Buffer | null = null;
 
 function getEncryptionKey(): Buffer {
   if (cachedKey) return cachedKey;
@@ -21,6 +27,14 @@ function getEncryptionKey(): Buffer {
   }
   cachedKey = Buffer.from(configuredKey, "hex");
   return cachedKey;
+}
+
+// Derived so that a leaked signing key never exposes stored messages.
+function getSigningKey(): Buffer {
+  cachedSigningKey ??= Buffer.from(
+    hkdfSync("sha256", getEncryptionKey(), "", SIGNING_KEY_CONTEXT, 32),
+  );
+  return cachedSigningKey;
 }
 
 export function encrypt(text: string): string {
@@ -45,40 +59,39 @@ export function decrypt(data: string): string {
   return decrypted;
 }
 
+export type SessionToken = { userId: number; sessionId: string };
+
 export function generateToken(userId: number): string {
-  const payload = `${userId}:${Date.now()}`;
-  const sig = createHmac("sha256", getEncryptionKey())
-    .update(payload)
-    .digest("hex");
-  return `${payload}:${sig}`;
+  const sessionId = randomBytes(16).toString("hex");
+  const payload = `${userId}:${Date.now()}:${sessionId}`;
+  return `${payload}:${sign(payload)}`;
 }
 
-export function verifyToken(token: string): number | null {
-  const parts = token.split(":");
-  if (parts.length !== 3) return null;
-  const [userIdStr, , sig] = parts;
-  const payload = `${parts[0]}:${parts[1]}`;
-  if (!/^[0-9a-f]{64}$/i.test(sig)) return null;
-  const expected = createHmac("sha256", getEncryptionKey())
-    .update(payload)
-    .digest("hex");
-  try {
-    if (!timingSafeEqual(Buffer.from(sig, "hex"), Buffer.from(expected, "hex")))
-      return null;
-  } catch {
-    return null;
-  }
-  const uid = Number(userIdStr);
-  if (!Number.isSafeInteger(uid) || uid <= 0) return null;
-  const ts = Number(parts[1]);
-  const age = Date.now() - ts;
+export function verifyToken(token: string): SessionToken | null {
+  const match = TOKEN_PATTERN.exec(token);
+  if (!match) return null;
+  const [, payload, userIdText, issuedAtText, sessionId, signature] = match;
+  const isAuthentic = timingSafeEqual(
+    Buffer.from(signature, "hex"),
+    Buffer.from(sign(payload), "hex"),
+  );
+  if (!isAuthentic) return null;
+
+  const userId = Number(userIdText);
+  if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+  const issuedAt = Number(issuedAtText);
+  const age = Date.now() - issuedAt;
   if (
-    !Number.isSafeInteger(ts) ||
+    !Number.isSafeInteger(issuedAt) ||
     age > TOKEN_TTL_MS ||
     age < -MAX_CLOCK_SKEW_MS
   )
     return null;
-  return uid;
+  return { userId, sessionId };
+}
+
+function sign(payload: string): string {
+  return createHmac("sha256", getSigningKey()).update(payload).digest("hex");
 }
 
 export function encryptOrNull(text: string | null): string | null {
@@ -86,14 +99,21 @@ export function encryptOrNull(text: string | null): string | null {
   return encrypt(text);
 }
 
+/**
+ * Legacy rows stored before encryption are returned as they are. A value that
+ * looks encrypted but cannot be authenticated throws instead of leaking its
+ * ciphertext to the reader.
+ */
 export function decryptOrNull(data: string | null): string | null {
   if (!data) return null;
-  if (!data.includes(":") || data.startsWith("data:")) return data;
-  const parts = data.split(":");
-  if (parts.length !== 3 || !/^[0-9a-f]+$/.test(parts[0])) return data;
+  return ENCRYPTED_PATTERN.test(data) ? decrypt(data) : data;
+}
+
+export function decryptContent(data: string | null): string | null {
   try {
-    return decrypt(data);
-  } catch {
-    return data;
+    return decryptOrNull(data);
+  } catch (error) {
+    console.error("Échec du déchiffrement d'un message", error);
+    return UNREADABLE_CONTENT;
   }
 }

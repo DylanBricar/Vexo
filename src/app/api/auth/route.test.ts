@@ -6,7 +6,6 @@ const mocks = vi.hoisted(() => ({
   initDB: vi.fn(),
   verifyPassword: vi.fn(),
   checkLoginRateLimit: vi.fn(),
-  clearLoginRateLimit: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
@@ -17,7 +16,6 @@ vi.mock("@/lib/db", () => ({
 
 vi.mock("@/lib/rate-limit", () => ({
   checkLoginRateLimit: mocks.checkLoginRateLimit,
-  clearLoginRateLimit: mocks.clearLoginRateLimit,
 }));
 
 vi.mock("@/lib/crypto", () => ({
@@ -35,7 +33,6 @@ describe("POST /api/auth", () => {
     ]);
     mocks.initDB.mockReset().mockResolvedValue(undefined);
     mocks.checkLoginRateLimit.mockReset().mockResolvedValue({ allowed: true });
-    mocks.clearLoginRateLimit.mockReset().mockResolvedValue(undefined);
     mocks.verifyPassword
       .mockReset()
       .mockImplementation(async (hash: string) => hash === "hash-1");
@@ -61,7 +58,6 @@ describe("POST /api/auth", () => {
     expect(response.headers.get("set-cookie")).toMatch(/HttpOnly/i);
     expect(response.headers.get("set-cookie")).toMatch(/SameSite=Strict/i);
     expect(mocks.verifyPassword).toHaveBeenCalledTimes(2);
-    expect(mocks.clearLoginRateLimit).toHaveBeenCalledWith("unknown");
   });
 
   it("refuse une origine tierce avant tout accès à la base", async () => {

@@ -3,10 +3,16 @@ import { NextRequest, NextResponse } from "next/server";
 
 const cryptoMocks = vi.hoisted(() => ({
   generateToken: vi.fn((userId: number) => `${userId}:token`),
-  verifyToken: vi.fn((token: string) => (token.startsWith("2:") ? 2 : 1)),
+  verifyToken: vi.fn((token: string) => ({
+    userId: token.startsWith("2:") ? 2 : 1,
+    sessionId: "session-id",
+  })),
 }));
 
+const isSessionRevoked = vi.hoisted(() => vi.fn());
+
 vi.mock("@/lib/crypto", () => cryptoMocks);
+vi.mock("@/lib/session-store", () => ({ isSessionRevoked }));
 
 import {
   clearSessionCookie,
@@ -16,9 +22,22 @@ import {
 } from "./session";
 
 describe("session", () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => {
+    vi.clearAllMocks();
+    isSessionRevoked.mockResolvedValue(false);
+  });
 
-  it("préfère le cookie HttpOnly au header Bearer", () => {
+  it("refuse une session déjà fermée", async () => {
+    isSessionRevoked.mockResolvedValue(true);
+    const request = new NextRequest("https://vexo.example/api/messages", {
+      headers: { cookie: "vexo_session=1%3Acookie" },
+    });
+
+    await expect(getAuthenticatedUserId(request)).resolves.toBeNull();
+    expect(isSessionRevoked).toHaveBeenCalledWith("session-id");
+  });
+
+  it("préfère le cookie HttpOnly au header Bearer", async () => {
     const request = new NextRequest("https://vexo.example/api/messages", {
       headers: {
         authorization: "Bearer 1:header",
@@ -26,21 +45,21 @@ describe("session", () => {
       },
     });
 
-    expect(getAuthenticatedUserId(request)).toBe(2);
+    await expect(getAuthenticatedUserId(request)).resolves.toBe(2);
     expect(cryptoMocks.verifyToken).toHaveBeenCalledWith("2:cookie");
   });
 
-  it("refuse les tokens Bearer et les requêtes anonymes", () => {
-    expect(
+  it("refuse les tokens Bearer et les requêtes anonymes", async () => {
+    await expect(
       getAuthenticatedUserId(
         new NextRequest("https://vexo.example", {
           headers: { authorization: "Bearer 1:header" },
         }),
       ),
-    ).toBeNull();
-    expect(
+    ).resolves.toBeNull();
+    await expect(
       getAuthenticatedUserId(new NextRequest("https://vexo.example")),
-    ).toBeNull();
+    ).resolves.toBeNull();
   });
 
   it("pose puis efface un cookie de session strict", () => {

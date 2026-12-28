@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/refs -- callback ref is intentionally exposed by useChat */
 import { MoonIcon, SunIcon } from "@/components/chat/ChatIcons";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -6,10 +7,11 @@ import type { ChatController } from "@/hooks/useChat";
 
 type Props = {
   actions: ChatController["actions"];
+  bindings: ChatController["bindings"];
   state: ChatController["state"];
 };
 
-export function LoginScreen({ actions, state }: Props) {
+export function LoginScreen({ actions, bindings, state }: Props) {
   const themeLabel =
     state.theme === "dark" ? "Activer le mode clair" : "Activer le mode sombre";
   return (
@@ -47,8 +49,9 @@ export function LoginScreen({ actions, state }: Props) {
             placeholder="Mot de passe"
             value={state.password}
             onChange={(event) => actions.setPassword(event.target.value)}
+            ref={bindings.bindPassword}
             autoFocus
-            disabled={state.loading}
+            readOnly={state.loading}
             aria-describedby={state.error ? "login-error" : undefined}
             aria-invalid={Boolean(state.error)}
             className="h-12 text-base"

@@ -3,10 +3,16 @@
 - Sessions: signed tokens (`src/lib/crypto.ts`) in an HttpOnly cookie
   (`vexo_session`, `src/lib/session.ts`). Never expose them to client
   JavaScript or query strings.
+- Leaving the conversation revokes the session (`revoked_sessions`, checked by
+  every authenticated route and by each poll of an open stream). The signing
+  key is derived from `ENCRYPTION_KEY`, never the message key itself.
+- A value that looks encrypted but fails authentication is shown as
+  "Message illisible", never as ciphertext.
 - Mutations require `isTrustedMutation` (same-origin check) and an
   authenticated user; message access is limited to the conversation's two
   users on normal API and SSE routes. `/api/wipe` is restricted to user 1.
-- Login attempts are rate limited in PostgreSQL (`login_attempts`).
+- Login attempts are rate limited in PostgreSQL (`login_attempts`); a
+  successful sign-in does not reset the counter.
 - Every SQL query uses parameterized Neon tagged templates.
 - Validate request input at API boundaries (`message-validation.ts`,
   `request-body.ts`).

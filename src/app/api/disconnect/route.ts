@@ -3,9 +3,10 @@ import sql from "@/lib/db";
 import { encrypt } from "@/lib/crypto";
 import {
   clearSessionCookie,
-  getAuthenticatedUserId,
+  getAuthenticatedSession,
   isTrustedMutation,
 } from "@/lib/session";
+import { revokeSession } from "@/lib/session-store";
 
 export async function POST(request: NextRequest) {
   if (!isTrustedMutation(request)) {
@@ -16,9 +17,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const userId = getAuthenticatedUserId(request);
-    if (!userId)
+    const session = await getAuthenticatedSession(request);
+    if (!session)
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
+    const { userId, sessionId } = session;
+    await revokeSession(sessionId);
 
     const users = await sql`SELECT label FROM users WHERE id = ${userId}`;
     const label = typeof users[0]?.label === "string" ? users[0].label : null;

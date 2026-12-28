@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isIP } from "node:net";
 import sql, { initDB, verifyPassword } from "@/lib/db";
-import { checkLoginRateLimit, clearLoginRateLimit } from "@/lib/rate-limit";
+import { checkLoginRateLimit } from "@/lib/rate-limit";
 import { readJsonBody } from "@/lib/request-body";
 import { isTrustedMutation, setSessionCookie } from "@/lib/session";
 
@@ -47,7 +47,6 @@ export async function POST(request: NextRequest) {
         { status: 401 },
       );
 
-    await clearLoginRateLimit(address);
     const response = NextResponse.json({ userId: user.id, label: user.label });
     setSessionCookie(response, user.id);
     return response;

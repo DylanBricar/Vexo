@@ -14,13 +14,16 @@ type Props = {
 };
 
 export function ChatHeader({ actions, state }: Props) {
-  const presence = state.otherTyping
-    ? `${state.otherLabel} écrit...`
-    : state.otherOnline
-      ? `${state.otherLabel} en ligne`
-      : state.otherLabel
-        ? `${state.otherLabel} hors ligne`
-        : "Connexion en cours...";
+  const presence = state.connectionLost
+    ? "Connexion perdue, nouvelle tentative..."
+    : state.otherTyping
+      ? `${state.otherLabel} écrit...`
+      : state.otherOnline
+        ? `${state.otherLabel} en ligne`
+        : state.otherLabel
+          ? `${state.otherLabel} hors ligne`
+          : "Connexion en cours...";
+  const isOnline = state.otherOnline && !state.connectionLost;
   const themeLabel =
     state.theme === "dark" ? "Activer le mode clair" : "Activer le mode sombre";
   return (
@@ -33,7 +36,7 @@ export function ChatHeader({ actions, state }: Props) {
           aria-live="polite"
         >
           <span
-            className={`size-2 shrink-0 rounded-full ${state.otherOnline ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
+            className={`size-2 shrink-0 rounded-full ${isOnline ? "bg-emerald-500" : "bg-muted-foreground/40"}`}
           />
           <span className="truncate text-xs text-muted-foreground">
             {presence}
@@ -48,8 +51,12 @@ export function ChatHeader({ actions, state }: Props) {
           {state.theme === "dark" ? <SunIcon /> : <MoonIcon />}
         </HeaderButton>
         <HeaderButton
-          label="Effacer la conversation"
-          onClick={() => void actions.handleClearAll()}
+          label={
+            state.userId === 1
+              ? "Supprimer la conversation pour vous deux"
+              : "Masquer la conversation pour toi"
+          }
+          onClick={() => actions.askRemoval({ kind: "clear" })}
           destructive
         >
           <TrashIcon />
@@ -57,7 +64,7 @@ export function ChatHeader({ actions, state }: Props) {
         {state.canBypass && (
           <HeaderButton
             label="Nettoyer la base de données"
-            onClick={() => void actions.handleWipeDB()}
+            onClick={() => actions.askRemoval({ kind: "wipe" })}
             destructive
           >
             <DatabaseIcon />

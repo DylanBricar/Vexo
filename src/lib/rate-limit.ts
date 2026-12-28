@@ -4,6 +4,8 @@ import sql from "@/lib/db";
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 60_000;
 
+// A successful sign-in does not reset the counter: otherwise one participant
+// could alternate it with unlimited guesses of the other's password.
 export async function checkLoginRateLimit(
   address: string,
 ): Promise<{ allowed: boolean; retryAfter?: number }> {
@@ -27,10 +29,6 @@ export async function checkLoginRateLimit(
   return attemptCount <= MAX_ATTEMPTS
     ? { allowed: true }
     : { allowed: false, retryAfter: Number(rows[0]?.retry_after ?? 60) };
-}
-
-export async function clearLoginRateLimit(address: string): Promise<void> {
-  await sql`DELETE FROM login_attempts WHERE identifier = ${hashAddress(address)}`;
 }
 
 function hashAddress(address: string): string {

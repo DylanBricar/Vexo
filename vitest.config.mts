@@ -12,6 +12,7 @@ export default defineConfig({
     exclude: ["tests/e2e/**", "node_modules/**"],
     coverage: {
       provider: "v8",
+      include: ["src/app/api/**/*.ts", "src/lib/**/*.ts", "src/proxy.ts"],
       reporter: ["text", "json-summary"],
       thresholds: {
         branches: 80,

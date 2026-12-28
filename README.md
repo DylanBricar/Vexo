@@ -7,7 +7,8 @@ Vexo est un chat privé à deux utilisateurs construit avec Next.js 16, React 19
 ```text
 src/app/page.tsx              -> point d'entrée client
 src/components/chat/          -> connexion, en-tête, messages et compositeur
-src/hooks/useChat.ts          -> état et orchestration temps réel
+src/hooks/useChat.ts          -> session et assemblage de l'état
+src/hooks/chat/               -> flux, messages, brouillon, envoi, suppression
 src/app/api/auth/             -> connexion et cookie de session HttpOnly
 src/app/api/messages/         -> historique, envoi, édition et masquage
 src/app/api/messages/stream/  -> flux SSE sans polling concurrent
@@ -17,7 +18,7 @@ src/lib/crypto.ts             -> AES-256-GCM et signature de session
 src/lib/session.ts            -> authentification et protection same-origin
 ```
 
-La première tentative de connexion initialise ou migre le schéma. La limitation des tentatives est stockée dans PostgreSQL afin de rester cohérente entre les instances Vercel. Les messages lus sont supprimés lorsque l'un des participants quitte la conversation, conformément au comportement éphémère existant.
+La première tentative de connexion initialise ou migre le schéma. La limitation des tentatives est stockée dans PostgreSQL afin de rester cohérente entre les instances Vercel. Les messages lus sont supprimés lorsque l'un des participants quitte la conversation, conformément au comportement éphémère existant. Quitter révoque aussi la session: un ancien cookie ne donne plus accès à rien.
 
 ## Configuration
 
@@ -49,13 +50,13 @@ npm run build
 npm audit
 ```
 
-Les tests Playwright couvrent le champ de connexion immédiatement disponible, l'envoi optimiste malgré une API ralentie, la date complète, le viewport mobile et les contrôles WCAG automatisables.
+Les tests Playwright couvrent la confirmation des suppressions, l'envoi échoué puis relancé, la lecture de l'historique, les thèmes, le champ de connexion immédiatement disponible, l'envoi optimiste malgré une API ralentie, la date complète, le viewport mobile et les contrôles WCAG automatisables.
 
 ## Déploiement
 
 La branche `main` est destinée à Vercel. Le projet déclare Node.js 24 dans `package.json`; les secrets doivent être configurés dans les variables d'environnement Vercel. Après un push, vérifier le statut du déploiement, son alias de production et le parcours de connexion dans le navigateur.
 
-Vexo est une application privée. Toutes les réponses émettent une politique
+Vexo est une application à usage privé. Toutes les réponses émettent une politique
 `X-Robots-Tag` de désindexation, et `robots.txt` refuse les principaux robots
 d'entraînement explicitement identifiés. Il ne faut pas ajouter de sitemap,
 de données structurées ou de contenu destiné au référencement sans isoler une
@@ -63,5 +64,6 @@ véritable vitrine publique du chat et de ses API.
 
 ## Licence
 
-Ce dépôt est privé et ne fournit aucune licence publique. Son utilisation et sa
+Le code source est consultable publiquement, mais aucune licence publique n'est
+accordée. Son utilisation et sa
 redistribution sont réservées au propriétaire du projet.

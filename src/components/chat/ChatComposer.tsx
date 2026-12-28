@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element */
+/* eslint-disable @next/next/no-img-element -- local preview of a data URL */
 /* eslint-disable react-hooks/refs -- callback refs are intentionally exposed by useChat */
 import {
   AttachmentIcon,
@@ -46,15 +46,20 @@ export function ChatComposer({ actions, bindings, state }: Props) {
             <button
               type="button"
               onClick={actions.cancelAction}
+              disabled={state.savingEdit}
               className="flex size-8 cursor-pointer items-center justify-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"
-              aria-label="Annuler"
+              aria-label={
+                state.editingMsg
+                  ? "Annuler la modification"
+                  : "Annuler la réponse"
+              }
             >
               <CloseIcon className="size-4" />
             </button>
           </div>
         </div>
       )}
-      {state.mediaPreview && (
+      {state.mediaPreview && !state.editingMsg && (
         <div className="shrink-0 border-t bg-card px-3 py-2 sm:px-4">
           <div className="relative mx-auto w-fit max-w-2xl">
             {state.mediaType === "image" ? (
@@ -72,11 +77,8 @@ export function ChatComposer({ actions, bindings, state }: Props) {
             )}
             <button
               type="button"
-              onClick={() => {
-                actions.setMediaPreview(null);
-                actions.setMediaType(null);
-              }}
-              className="absolute -right-2 -top-2 flex size-7 cursor-pointer items-center justify-center rounded-full bg-destructive text-white shadow-sm"
+              onClick={actions.removeMedia}
+              className="absolute -right-2 -top-2 flex size-7 cursor-pointer items-center justify-center rounded-full bg-red-700 text-white shadow-sm"
               aria-label="Retirer le média"
             >
               <CloseIcon className="size-4" />
@@ -133,6 +135,7 @@ export function ChatComposer({ actions, bindings, state }: Props) {
             ref={bindings.bindComposer}
             value={state.newMessage}
             maxLength={5_000}
+            readOnly={state.savingEdit}
             onChange={(event) => actions.handleInputChange(event.target.value)}
             onKeyDown={(event) => {
               if (
@@ -157,7 +160,8 @@ export function ChatComposer({ actions, bindings, state }: Props) {
             className="size-11 shrink-0 cursor-pointer self-end"
             disabled={
               state.savingEdit ||
-              (!state.newMessage.trim() && !state.mediaPreview)
+              (!state.newMessage.trim() &&
+                (Boolean(state.editingMsg) || !state.mediaPreview))
             }
             aria-label={
               state.editingMsg

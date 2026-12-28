@@ -1,18 +1,18 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { GET } from "./route";
+import { GET, HEAD } from "./route";
 
 const mocks = vi.hoisted(() => ({
   sql: vi.fn(),
   transaction: vi.fn(),
-  getAuthenticatedUserId: vi.fn(),
+  getAuthenticatedSession: vi.fn(),
 }));
 
 vi.mock("@/lib/db", () => ({
   default: Object.assign(mocks.sql, { transaction: mocks.transaction }),
 }));
 vi.mock("@/lib/session", () => ({
-  getAuthenticatedUserId: mocks.getAuthenticatedUserId,
+  getAuthenticatedSession: mocks.getAuthenticatedSession,
 }));
 
 beforeEach(() => {
@@ -21,7 +21,9 @@ beforeEach(() => {
   mocks.transaction
     .mockReset()
     .mockImplementation(async (queries) => Promise.all(queries(mocks.sql)));
-  mocks.getAuthenticatedUserId.mockReset().mockReturnValue(1);
+  mocks.getAuthenticatedSession
+    .mockReset()
+    .mockResolvedValue({ userId: 1, sessionId: "session-1" });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -47,24 +49,24 @@ it("espace les lectures seul, les accélère à deux et les arrête à la fermet
     const presence = await reader.read();
     expect(decoder.decode(presence.value)).toContain('"otherOnline":false');
 
-    expect(mocks.sql).toHaveBeenCalledTimes(2);
+    expect(mocks.sql).toHaveBeenCalledTimes(3);
     expect(mocks.transaction).toHaveBeenCalledTimes(1);
     otherOnline = true;
     await vi.advanceTimersByTimeAsync(3_999);
-    expect(mocks.sql).toHaveBeenCalledTimes(2);
+    expect(mocks.sql).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1);
-    expect(mocks.sql).toHaveBeenCalledTimes(4);
+    expect(mocks.sql).toHaveBeenCalledTimes(6);
 
     const online = await reader.read();
     expect(decoder.decode(online.value)).toContain('"otherOnline":true');
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(mocks.sql).toHaveBeenCalledTimes(6);
+    expect(mocks.sql).toHaveBeenCalledTimes(9);
     expect(mocks.transaction).toHaveBeenCalledTimes(3);
   } finally {
     await reader.cancel();
   }
   await vi.advanceTimersByTimeAsync(30_000);
-  expect(mocks.sql).toHaveBeenCalledTimes(6);
+  expect(mocks.sql).toHaveBeenCalledTimes(9);
   expect(mocks.transaction).toHaveBeenCalledTimes(3);
 });
 
@@ -76,20 +78,20 @@ it("suspend les lectures de la base tant que le flux est saturé", async () => {
   const reader = response.body!.getReader();
   try {
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(mocks.sql).toHaveBeenCalledTimes(2);
+    expect(mocks.sql).toHaveBeenCalledTimes(3);
 
     await reader.read();
     await reader.read();
     await reader.read();
     await vi.advanceTimersByTimeAsync(4_000);
-    expect(mocks.sql).toHaveBeenCalledTimes(4);
+    expect(mocks.sql).toHaveBeenCalledTimes(6);
   } finally {
     await reader.cancel();
   }
 });
 
 it("ne consulte pas la base sans session", async () => {
-  mocks.getAuthenticatedUserId.mockReturnValue(null);
+  mocks.getAuthenticatedSession.mockResolvedValue(null);
   const response = await GET(
     new NextRequest("https://vexo.example/api/messages/stream"),
   );
@@ -111,7 +113,7 @@ it("ferme le flux avant le délai de la plateforme même si une requête est en 
   }
 
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(mocks.sql).toHaveBeenCalledTimes(2);
+  expect(mocks.sql).toHaveBeenCalledTimes(3);
   expect(vi.getTimerCount()).toBe(0);
 });
 
@@ -130,6 +132,66 @@ it("arrête les vérifications lorsque la requête HTTP est annulée", async () 
   abortController.abort();
   expect(signal.aborted).toBe(true);
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(mocks.sql).toHaveBeenCalledTimes(2);
+  expect(mocks.sql).toHaveBeenCalledTimes(3);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ferme le flux dès que la session est révoquée", async () => {
+  let revoked = false;
+  mocks.sql.mockImplementation(async ([statement]: TemplateStringsArray) =>
+    statement.trimStart().startsWith("SELECT 1 FROM revoked_sessions") &&
+    revoked
+      ? [{ "?column?": 1 }]
+      : [],
+  );
+  const response = await GET(
+    new NextRequest("https://vexo.example/api/messages/stream"),
+  );
+  const reader = response.body!.getReader();
+  await reader.read();
+  await reader.read();
+  await reader.read();
+  revoked = true;
+  await vi.advanceTimersByTimeAsync(4_000);
+
+  expect((await reader.read()).done).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("signale une base injoignable puis renvoie la présence au retour", async () => {
+  const consoleError = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+  mocks.sql.mockResolvedValue([]);
+  mocks.transaction.mockRejectedValueOnce(new Error("base injoignable"));
+  const response = await GET(
+    new NextRequest("https://vexo.example/api/messages/stream"),
+  );
+  const reader = response.body!.getReader();
+  const decoder = new TextDecoder();
+  try {
+    await reader.read();
+    const failure = await reader.read();
+    expect(decoder.decode(failure.value)).toContain("event: unavailable");
+    await vi.advanceTimersByTimeAsync(4_000);
+    await reader.read();
+    const presence = await reader.read();
+    expect(decoder.decode(presence.value)).toContain("event: presence");
+  } finally {
+    await reader.cancel();
+    consoleError.mockRestore();
+  }
+});
+
+it("répond à HEAD sans ouvrir de flux", async () => {
+  const request = new NextRequest("https://vexo.example/api/messages/stream", {
+    method: "HEAD",
+  });
+  const response = await HEAD(request);
+  expect(response.status).toBe(200);
+  expect(response.body).toBeNull();
+  mocks.getAuthenticatedSession.mockResolvedValue(null);
+  expect((await HEAD(request)).status).toBe(401);
+  expect(mocks.transaction).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
 });
